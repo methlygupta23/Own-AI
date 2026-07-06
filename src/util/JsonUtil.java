@@ -120,4 +120,30 @@ public final class JsonUtil {
         for (int i = 0; i < result.length; i++) result[i] = values.get(i);
         return result;
     }
+
+    /**
+     * Pulls an integer field out of a flat JSON object, e.g. extracting
+     * 5 from {"k": 5}. Returns the given default if the field isn't found.
+     */
+    public static int extractInt(String json, String field, int defaultValue) {
+        String key = "\"" + field + "\"";
+        int keyIdx = json.indexOf(key);
+        if (keyIdx == -1) return defaultValue;
+
+        int colonIdx = json.indexOf(':', keyIdx + key.length());
+        if (colonIdx == -1) return defaultValue;
+
+        int i = colonIdx + 1;
+        while (i < json.length() && Character.isWhitespace(json.charAt(i))) i++;
+
+        int start = i;
+        while (i < json.length() && (Character.isDigit(json.charAt(i)) || json.charAt(i) == '-')) i++;
+        if (start == i) return defaultValue;
+
+        try {
+            return Integer.parseInt(json.substring(start, i));
+        } catch (NumberFormatException e) {
+            return defaultValue;
+        }
+    }
 }
