@@ -1,0 +1,14 @@
+D:\Own-AI\src\Main.java
+D:\Own-AI\src\RagTest.java
+D:\Own-AI\src\api\VectorServer.java
+D:\Own-AI\src\distance\DistanceMetrics.java
+D:\Own-AI\src\index\BruteForceIndex.java
+D:\Own-AI\src\index\HNSWIndex.java
+D:\Own-AI\src\index\KDTreeIndex.java
+D:\Own-AI\src\index\SearchResult.java
+D:\Own-AI\src\index\VectorIndex.java
+D:\Own-AI\src\model\Vector.java
+D:\Own-AI\src\ollama\OllamaClient.java
+D:\Own-AI\src\rag\RagService.java
+D:\Own-AI\src\rag\TextChunker.java
+D:\Own-AI\src\util\JsonUtil.java
