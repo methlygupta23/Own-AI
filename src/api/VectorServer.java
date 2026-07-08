@@ -9,11 +9,13 @@ import com.yourownai.index.SearchResult;
 import com.yourownai.index.VectorIndex;
 import com.yourownai.model.Vector;
 import com.yourownai.util.JsonUtil;
+import com.yourownai.viz.PCA;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 /**
  * Exposes a VectorIndex over plain HTTP so any client (curl, a browser,
@@ -47,6 +49,7 @@ public class VectorServer {
         server.createContext("/vectors", new VectorsHandler());
         server.createContext("/search", new SearchHandler());
         server.createContext("/stats", new StatsHandler());
+        server.createContext("/visualize", new VisualizeHandler());
 
         server.setExecutor(null); // default executor is fine for a learning project
         server.start();
@@ -159,6 +162,46 @@ public class VectorServer {
     }
 
     // ---------------------------------------------------------------
+    // GET /visualize - runs PCA on everything stored, returns 2D points
+    // ---------------------------------------------------------------
+    private class VisualizeHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                sendJson(exchange, 405, "{\"error\":\"method not allowed, use GET\"}");
+                return;
+            }
+            try {
+                List<Vector> all = index.getAll();
+
+                if (all.size() < 2) {
+                    sendJson(exchange, 200, "{\"points\":[],\"note\":\"need at least 2 vectors to run PCA\"}");
+                    return;
+                }
+
+                float[][] raw = new float[all.size()][];
+                for (int i = 0; i < all.size(); i++) raw[i] = all.get(i).getData();
+
+                PCA pca = new PCA();
+                float[][] points2d = pca.reduceTo2D(raw);
+
+                StringBuilder json = new StringBuilder("{\"points\":[");
+                for (int i = 0; i < all.size(); i++) {
+                    if (i > 0) json.append(",");
+                    json.append("{\"id\":\"").append(JsonUtil.escape(all.get(i).getId()))
+                        .append("\",\"x\":").append(points2d[i][0])
+                        .append(",\"y\":").append(points2d[i][1]).append("}");
+                }
+                json.append("]}");
+
+                sendJson(exchange, 200, json.toString());
+            } catch (Exception e) {
+                sendJson(exchange, 500, "{\"error\":\"" + JsonUtil.escape(e.getMessage()) + "\"}");
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------
     // Shared helpers
     // ---------------------------------------------------------------
     private static String readBody(HttpExchange exchange) throws IOException {
@@ -179,5 +222,15 @@ public class VectorServer {
         VectorIndex index = new HNSWIndex(Metric.COSINE);
         VectorServer server = new VectorServer(index, 8080);
         server.start();
+
+        // HttpServer's internal threads are daemon threads - without something
+        // here to block, main() returns immediately and the whole JVM exits,
+        // even though the server just printed that it's "listening". This
+        // keeps the process alive indefinitely until you Ctrl+C it.
+        try {
+            new java.util.concurrent.CountDownLatch(1).await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 }

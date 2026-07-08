@@ -297,6 +297,13 @@ public class HNSWIndex implements VectorIndex {
     }
 
     @Override
+    public synchronized List<Vector> getAll() {
+        List<Vector> all = new ArrayList<>();
+        for (Node n : nodes.values()) all.add(n.vector);
+        return all;
+    }
+
+    @Override
     public String name() {
         return "hnsw";
     }

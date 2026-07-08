@@ -55,6 +55,11 @@ public class BruteForceIndex implements VectorIndex {
     }
 
     @Override
+    public synchronized List<Vector> getAll() {
+        return new ArrayList<>(store.values());
+    }
+
+    @Override
     public String name() {
         return "brute-force";
     }

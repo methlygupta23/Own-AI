@@ -125,6 +125,11 @@ public class KDTreeIndex implements VectorIndex {
     }
 
     @Override
+    public synchronized List<Vector> getAll() {
+        return new ArrayList<>(allVectors.values());
+    }
+
+    @Override
     public String name() {
         return "kd-tree";
     }

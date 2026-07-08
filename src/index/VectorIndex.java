@@ -22,6 +22,9 @@ public interface VectorIndex {
     /** How many vectors are currently stored. */
     int size();
 
+    /** All vectors currently stored - used by PCA visualization and debugging. */
+    java.util.List<Vector> getAll();
+
     /** Human-readable name, e.g. "brute-force", "kd-tree", "hnsw". */
     String name();
 }

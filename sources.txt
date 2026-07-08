@@ -12,3 +12,4 @@ D:\Own-AI\src\ollama\OllamaClient.java
 D:\Own-AI\src\rag\RagService.java
 D:\Own-AI\src\rag\TextChunker.java
 D:\Own-AI\src\util\JsonUtil.java
+D:\Own-AI\src\viz\PCA.java
