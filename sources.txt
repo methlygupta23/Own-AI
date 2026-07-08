@@ -1,6 +1,7 @@
 D:\Own-AI\src\Main.java
 D:\Own-AI\src\RagTest.java
 D:\Own-AI\src\api\VectorServer.java
+D:\Own-AI\src\api\WebUi.java
 D:\Own-AI\src\distance\DistanceMetrics.java
 D:\Own-AI\src\index\BruteForceIndex.java
 D:\Own-AI\src\index\HNSWIndex.java

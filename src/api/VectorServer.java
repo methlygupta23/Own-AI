@@ -8,6 +8,8 @@ import com.yourownai.index.HNSWIndex;
 import com.yourownai.index.SearchResult;
 import com.yourownai.index.VectorIndex;
 import com.yourownai.model.Vector;
+import com.yourownai.ollama.OllamaClient;
+import com.yourownai.rag.RagService;
 import com.yourownai.util.JsonUtil;
 import com.yourownai.viz.PCA;
 
@@ -18,9 +20,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
- * Exposes a VectorIndex over plain HTTP so any client (curl, a browser,
- * a web UI, another program in any language) can insert/search/delete
- * vectors without needing to be Java or link against this codebase.
+ * Exposes a VectorIndex (and optionally a RagService) over plain HTTP so
+ * any client (curl, a browser, a web UI, another program in any language)
+ * can insert/search/delete vectors and chat with ingested documents,
+ * without needing to be Java or link against this codebase.
  *
  * Uses com.sun.net.httpserver.HttpServer - built into the JDK, so this
  * whole server needs zero external dependencies, same as every other
@@ -31,15 +34,25 @@ import java.util.List;
  *   POST   /search         {"vector": [...], "k": 5}
  *   DELETE /vectors/{id}
  *   GET    /stats
+ *   GET    /visualize
+ *   POST   /ingest         {"id": "doc1", "text": "..."}   (requires RagService)
+ *   POST   /ask            {"question": "...", "k": 3}      (requires RagService)
+ *   GET    /                a small built-in web UI for all of the above
  */
 public class VectorServer {
 
     private final VectorIndex index;
+    private final RagService ragService; // null if this server has no Ollama/RAG wired up
     private final int port;
     private HttpServer server;
 
     public VectorServer(VectorIndex index, int port) {
+        this(index, null, port);
+    }
+
+    public VectorServer(VectorIndex index, RagService ragService, int port) {
         this.index = index;
+        this.ragService = ragService;
         this.port = port;
     }
 
@@ -50,6 +63,9 @@ public class VectorServer {
         server.createContext("/search", new SearchHandler());
         server.createContext("/stats", new StatsHandler());
         server.createContext("/visualize", new VisualizeHandler());
+        server.createContext("/ingest", new IngestHandler());
+        server.createContext("/ask", new AskHandler());
+        server.createContext("/", new UiHandler());
 
         server.setExecutor(null); // default executor is fine for a learning project
         server.start();
@@ -202,6 +218,120 @@ public class VectorServer {
     }
 
     // ---------------------------------------------------------------
+    // POST /ingest - chunk + embed + store a document (requires RagService)
+    // ---------------------------------------------------------------
+    private class IngestHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                sendJson(exchange, 405, "{\"error\":\"method not allowed, use POST\"}");
+                return;
+            }
+            if (ragService == null) {
+                sendJson(exchange, 503, "{\"error\":\"RAG not enabled on this server - no OllamaClient was configured\"}");
+                return;
+            }
+            try {
+                String body = readBody(exchange);
+                String id = JsonUtil.extractString(body, "id");
+                String text = JsonUtil.extractString(body, "text");
+
+                if (id == null || text == null || text.isEmpty()) {
+                    sendJson(exchange, 400, "{\"error\":\"expected fields: id (string), text (string)\"}");
+                    return;
+                }
+
+                ragService.ingest(id, text);
+                sendJson(exchange, 200, "{\"status\":\"ingested\",\"id\":\"" + JsonUtil.escape(id)
+                    + "\",\"totalChunks\":" + index.size() + "}");
+            } catch (Exception e) {
+                sendJson(exchange, 500, "{\"error\":\"" + JsonUtil.escape(describeError(e)) + "\"}");
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // POST /ask - embed question, retrieve context, generate an answer
+    // ---------------------------------------------------------------
+    private class AskHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                sendJson(exchange, 405, "{\"error\":\"method not allowed, use POST\"}");
+                return;
+            }
+            if (ragService == null) {
+                sendJson(exchange, 503, "{\"error\":\"RAG not enabled on this server - no OllamaClient was configured\"}");
+                return;
+            }
+            try {
+                String body = readBody(exchange);
+                String question = JsonUtil.extractString(body, "question");
+                int k = JsonUtil.extractInt(body, "k", 3);
+
+                if (question == null || question.isEmpty()) {
+                    sendJson(exchange, 400, "{\"error\":\"expected field: question (string)\"}");
+                    return;
+                }
+
+                RagService.RagAnswer answer = ragService.ask(question, k);
+
+                StringBuilder json = new StringBuilder("{");
+                json.append("\"answer\":\"").append(JsonUtil.escape(answer.getAnswer().trim())).append("\",");
+                json.append("\"sources\":[");
+                List<SearchResult> sources = answer.getSources();
+                for (int i = 0; i < sources.size(); i++) {
+                    if (i > 0) json.append(",");
+                    SearchResult r = sources.get(i);
+                    String text = r.getVector().getMetadata().getOrDefault("text", "");
+                    json.append("{\"id\":\"").append(JsonUtil.escape(r.getVector().getId()))
+                        .append("\",\"distance\":").append(r.getDistance())
+                        .append(",\"text\":\"").append(JsonUtil.escape(text)).append("\"}");
+                }
+                json.append("]}");
+
+                sendJson(exchange, 200, json.toString());
+            } catch (Exception e) {
+                sendJson(exchange, 500, "{\"error\":\"" + JsonUtil.escape(describeError(e)) + "\"}");
+            }
+        }
+    }
+
+    /**
+     * Some exceptions (like a refused/failed connection) return null from
+     * getMessage(), which would otherwise show up as the unhelpful literal
+     * string "null" in API responses. Fall back to the exception's class
+     * name + toString() so the caller always gets something actionable,
+     * e.g. hinting that Ollama might not be running.
+     */
+    private static String describeError(Exception e) {
+        String msg = e.getMessage();
+        if (msg != null && !msg.isEmpty()) return msg;
+        return e.getClass().getSimpleName()
+            + " (is Ollama running at localhost:11434? " + e + ")";
+    }
+
+    // ---------------------------------------------------------------
+    // GET / - serves the built-in single-page UI
+    // ---------------------------------------------------------------
+    private class UiHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            String path = exchange.getRequestURI().getPath();
+            if (!path.equals("/") && !path.equals("/index.html")) {
+                sendJson(exchange, 404, "{\"error\":\"not found\"}");
+                return;
+            }
+            byte[] bytes = WebUi.HTML.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------
     // Shared helpers
     // ---------------------------------------------------------------
     private static String readBody(HttpExchange exchange) throws IOException {
@@ -217,10 +347,13 @@ public class VectorServer {
         }
     }
 
-    /** Runs the server standalone with an HNSW index, for quick manual testing. */
+    /** Runs the server standalone with an HNSW index and RAG enabled, for manual testing. */
     public static void main(String[] args) throws IOException {
         VectorIndex index = new HNSWIndex(Metric.COSINE);
-        VectorServer server = new VectorServer(index, 8080);
+        OllamaClient ollama = new OllamaClient();
+        RagService ragService = new RagService(index, ollama);
+
+        VectorServer server = new VectorServer(index, ragService, 8080);
         server.start();
 
         // HttpServer's internal threads are daemon threads - without something
